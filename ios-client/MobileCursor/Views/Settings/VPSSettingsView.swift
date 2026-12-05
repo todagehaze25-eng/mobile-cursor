@@ -58,7 +58,7 @@ struct VPSSettingsView: View {
             if let message {
                 Section {
                     Text(message)
-                        .foregroundStyle(message.contains("настроен") ? .secondary : .orange)
+                        .foregroundStyle(message.contains("настроен") ? Color.secondary : Color.orange)
                 }
             }
             Section {
