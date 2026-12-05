@@ -2,14 +2,14 @@ name: MobileCursor
 options:
   bundleIdPrefix: com.mobilecursor
   deploymentTarget:
-    iOS: "18.0"
+    iOS: "17.0"
   xcodeVersion: "16.0"
   createIntermediateGroups: true
 settings:
   base:
     SWIFT_VERSION: "5.10"
     TARGETED_DEVICE_FAMILY: "1"
-    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     CURRENT_PROJECT_VERSION: 1
     MARKETING_VERSION: "1.0.0"
     DEVELOPMENT_TEAM: ""
@@ -47,6 +47,7 @@ targets:
         SUPPORTS_LIVE_ACTIVITIES: true
         SUPPORTS_LIVE_ACTIVITIES_FREQUENT_UPDATES: true
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: MobileCursor/Resources/MobileCursor.entitlements
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
     dependencies:
       - package: Citadel

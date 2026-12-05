@@ -29,7 +29,14 @@ final class SSHProvisioner {
             throw ProvisionError.missingCredentials
         }
 
-        var algorithms = SSHAlgorithms.all
+        // Enable legacy algos for cheap VPS images that still advertise them.
+        var algorithms = SSHAlgorithms()
+        algorithms.transportProtectionSchemes = .add([AES128CTR.self])
+        algorithms.keyExchangeAlgorithms = .add([
+            DiffieHellmanGroup14Sha1.self,
+            DiffieHellmanGroup14Sha256.self
+        ])
+
         let settings = SSHClientSettings(
             host: credentials.host,
             port: credentials.port,
@@ -58,7 +65,6 @@ final class SSHProvisioner {
         )
 
         await onLog("Running zero-touch bootstrap (may take several minutes)…")
-        // Stream-ish: execute and accumulate
         let buffer = try await client.executeCommand(
             "BUNDLE_DIR=/tmp/mobile-cursor-bundle bash /tmp/mobile-cursor-bootstrap.sh",
             maxResponseSize: 8_000_000,
@@ -87,13 +93,11 @@ final class SSHProvisioner {
 
     private static func makeKeyAuth(username: String, pem: String) throws -> SSHAuthenticationMethod {
         // Prefer Ed25519 OpenSSH keys (best supported path in Citadel / NIOSSH)
-        if pem.contains("ED25519") || pem.contains("BEGIN OPENSSH PRIVATE KEY") {
-            do {
-                let key = try Curve25519.Signing.PrivateKey(sshEd25519: pem)
-                return .ed25519(username: username, privateKey: key)
-            } catch {
-                // fall through to RSA attempt
-            }
+        do {
+            let key = try Curve25519.Signing.PrivateKey(sshEd25519: pem)
+            return .ed25519(username: username, privateKey: key)
+        } catch {
+            // fall through
         }
         do {
             let rsa = try Insecure.RSA.PrivateKey(sshRsa: pem)
@@ -112,7 +116,6 @@ final class SSHProvisioner {
                 let slice = [UInt8](data[offset..<end])
                 var buffer = ByteBufferAllocator().buffer(capacity: slice.count)
                 buffer.writeBytes(slice)
-                // Citadel SFTPFile.write supports absolute offset uploads
                 try await file.write(buffer, at: offset)
                 offset = end
             }

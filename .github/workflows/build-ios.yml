@@ -12,16 +12,34 @@ on:
 jobs:
   build-ipa:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer || \
-          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          set -euo pipefail
+          ls /Applications | grep -i xcode || true
+          if [ -d /Applications/Xcode_16.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+          elif [ -d /Applications/Xcode_16.1.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.1.app/Contents/Developer
+          else
+            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          fi
+          sudo xcodebuild -runFirstLaunch || true
           xcodebuild -version
+          xcodebuild -showsdks || true
+
+      - name: Download iOS platform
+        run: |
+          set -euo pipefail
+          # Required on recent GitHub macos runners (SDK not preinstalled)
+          xcodebuild -downloadPlatform iOS || true
+          # Fallback via simctl runtime if needed
+          xcrun simctl list runtimes || true
+          xcodebuild -showsdks
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -35,6 +53,7 @@ jobs:
           STAGE=$(mktemp -d)
           mkdir -p "$STAGE/mobile_cursor"
           cp -R backend/mobile_cursor/. "$STAGE/mobile_cursor/"
+          find "$STAGE" -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
           cp backend/requirements.txt backend/pyproject.toml "$STAGE/"
           tar -czf "$DEST/agent-bundle.tar.gz" -C "$STAGE" .
           ls -lh "$DEST"
@@ -58,28 +77,31 @@ jobs:
             -project MobileCursor.xcodeproj \
             -scheme MobileCursor \
             -configuration Release \
+            -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_IDENTITY=- \
             DEVELOPMENT_TEAM="" \
+            ONLY_ACTIVE_ARCH=NO \
             build
 
       - name: Package IPA
         working-directory: ios-client
         run: |
           set -euo pipefail
-          APP=$(find build/Build/Products/Release-iphoneos -name 'MobileCursor.app' | head -n1)
+          APP=$(find build/Build/Products -name 'MobileCursor.app' | head -n1)
           test -n "$APP"
           echo "Found app: $APP"
           STAGE=$(mktemp -d)
           mkdir -p "$STAGE/Payload"
           cp -R "$APP" "$STAGE/Payload/"
-          (cd "$STAGE" && zip -r MobileCursor.ipa Payload)
+          (cd "$STAGE" && zip -qr MobileCursor.ipa Payload)
           mkdir -p ../dist
           cp "$STAGE/MobileCursor.ipa" ../dist/MobileCursor.ipa
           ls -lh ../dist/MobileCursor.ipa
+          unzip -l ../dist/MobileCursor.ipa | head
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
