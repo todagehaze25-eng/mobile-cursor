@@ -8,7 +8,7 @@ struct DiffViewer: View {
         NavigationStack {
             ScrollView(.horizontal) {
                 ScrollView {
-                    Text(AttributedString(highlightedDiff))
+                    Text(highlightedDiff)
                         .font(.system(.footnote, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding()
@@ -26,6 +26,9 @@ struct DiffViewer: View {
     }
 
     private var highlightedDiff: AttributedString {
+        if diff.isEmpty {
+            return AttributedString("(clean working tree)")
+        }
         var result = AttributedString()
         for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
             var attr = AttributedString(String(line) + "\n")
@@ -39,9 +42,6 @@ struct DiffViewer: View {
                 attr.foregroundColor = .secondary
             }
             result.append(attr)
-        }
-        if diff.isEmpty {
-            return AttributedString("(clean working tree)")
         }
         return result
     }

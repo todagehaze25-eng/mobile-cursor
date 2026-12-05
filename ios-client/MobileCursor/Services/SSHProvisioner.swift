@@ -37,14 +37,14 @@ final class SSHProvisioner {
             DiffieHellmanGroup14Sha256.self
         ])
 
-        let settings = SSHClientSettings(
+        let client = try await SSHClient.connect(
             host: credentials.host,
             port: credentials.port,
-            authenticationMethod: { authMethod },
+            authenticationMethod: authMethod,
             hostKeyValidator: .acceptAnything(),
+            reconnect: .never,
             algorithms: algorithms
         )
-        let client = try await SSHClient.connect(to: settings)
         defer { Task { try? await client.close() } }
 
         await onLog("Preparing remote directories…")
@@ -75,7 +75,7 @@ final class SSHProvisioner {
         var token: String?
         var wss: String?
         var https: String?
-        for line in text.split(whereSeparator: \.isNewline).map(String.init) {
+        for line in text.split(whereSeparator: { (ch: Character) in ch.isNewline }).map(String.init) {
             await onLog(line)
             if line.hasPrefix("TOKEN ") {
                 token = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
@@ -92,12 +92,11 @@ final class SSHProvisioner {
     }
 
     private static func makeKeyAuth(username: String, pem: String) throws -> SSHAuthenticationMethod {
-        // Prefer Ed25519 OpenSSH keys (best supported path in Citadel / NIOSSH)
         do {
             let key = try Curve25519.Signing.PrivateKey(sshEd25519: pem)
             return .ed25519(username: username, privateKey: key)
         } catch {
-            // fall through
+            // fall through to RSA
         }
         do {
             let rsa = try Insecure.RSA.PrivateKey(sshRsa: pem)
@@ -109,15 +108,16 @@ final class SSHProvisioner {
 
     private static func sftpWrite(sftp: SFTPClient, path: String, data: Data) async throws {
         try await sftp.withFile(filePath: path, flags: [.write, .forceCreate]) { file in
-            var offset = 0
+            var offset: UInt64 = 0
             let chunk = 32_768
-            while offset < data.count {
-                let end = min(offset + chunk, data.count)
-                let slice = [UInt8](data[offset..<end])
+            while offset < UInt64(data.count) {
+                let start = Int(offset)
+                let end = min(start + chunk, data.count)
+                let slice = [UInt8](data[start..<end])
                 var buffer = ByteBufferAllocator().buffer(capacity: slice.count)
                 buffer.writeBytes(slice)
                 try await file.write(buffer, at: offset)
-                offset = end
+                offset = UInt64(end)
             }
         }
     }
