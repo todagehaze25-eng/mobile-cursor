@@ -3,19 +3,14 @@ name: Build Unsigned iOS IPA
 on:
   push:
     branches: [main, master]
-    paths:
-      - "ios-client/**"
-      - "backend/**"
-      - ".github/workflows/build-ios.yml"
   workflow_dispatch:
 
 jobs:
   build-ipa:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Select Xcode
         run: |
@@ -23,12 +18,6 @@ jobs:
           ls /Applications | grep -i xcode || true
           if [ -d /Applications/Xcode_16.2.app ]; then
             sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
-          elif [ -d /Applications/Xcode_16.1.app ]; then
-            sudo xcode-select -s /Applications/Xcode_16.1.app/Contents/Developer
-          elif [ -d /Applications/Xcode_16.0.app ]; then
-            sudo xcode-select -s /Applications/Xcode_16.0.app/Contents/Developer
-          elif [ -d /Applications/Xcode_15.4.app ]; then
-            sudo xcode-select -s /Applications/Xcode_15.4.app/Contents/Developer
           else
             sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           fi
@@ -36,35 +25,24 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks || true
 
-      - name: Ensure iPhoneOS SDK
+      - name: Download iOS platform (best effort)
         run: |
           set -euo pipefail
-          ensure_sdk() {
-            xcrun --sdk iphoneos --show-sdk-path >/tmp/sdkpath 2>/dev/null || return 1
-            SDK_PATH="$(cat /tmp/sdkpath)"
-            echo "SDK_PATH=$SDK_PATH"
-            [ -n "$SDK_PATH" ] && [ -d "$SDK_PATH" ]
-          }
-
-          if ensure_sdk; then
-            echo "iPhoneOS SDK ready"
-          else
-            echo "Downloading iOS platform with retries…"
-            for i in 1 2 3 4 5; do
-              echo "attempt $i"
-              xcodebuild -downloadPlatform iOS && break || true
-              sleep 15
-            done
-            ensure_sdk
-          fi
-
-          xcodebuild -showsdks
-          xcrun --sdk iphoneos --show-sdk-version
+          for i in 1 2 3 4 5 6; do
+            echo "download attempt $i"
+            if xcodebuild -downloadPlatform iOS; then
+              echo "download ok"
+              break
+            fi
+            sleep 20
+          done
+          xcrun --sdk iphoneos --show-sdk-path || true
+          xcodebuild -showsdks || true
 
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Pack agent bundle into iOS Resources
+      - name: Pack agent bundle
         run: |
           set -euo pipefail
           DEST="ios-client/MobileCursor/Resources"
@@ -78,34 +56,32 @@ jobs:
           tar -czf "$DEST/agent-bundle.tar.gz" -C "$STAGE" .
           ls -lh "$DEST"
 
-      - name: Generate Xcode project
-        working-directory: ios-client
-        run: xcodegen generate
-
-      - name: Resolve packages
-        working-directory: ios-client
-        run: |
-          xcodebuild -resolvePackageDependencies \
-            -project MobileCursor.xcodeproj \
-            -scheme MobileCursor
-
-      - name: Build (unsigned)
+      - name: Generate + Build unsigned
         working-directory: ios-client
         run: |
           set -euo pipefail
-          xcodebuild \
-            -project MobileCursor.xcodeproj \
-            -scheme MobileCursor \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=- \
-            DEVELOPMENT_TEAM="" \
-            ONLY_ACTIVE_ARCH=NO \
-            build
+          xcodegen generate
+          xcodebuild -resolvePackageDependencies -project MobileCursor.xcodeproj -scheme MobileCursor
+          # Prefer generic iOS; fallback without destination
+          if ! xcodebuild \
+              -project MobileCursor.xcodeproj \
+              -scheme MobileCursor \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM="" ONLY_ACTIVE_ARCH=NO \
+              build; then
+            echo "Retry build without destination…"
+            xcodebuild \
+              -project MobileCursor.xcodeproj \
+              -scheme MobileCursor \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM="" ONLY_ACTIVE_ARCH=NO \
+              build
+          fi
 
       - name: Package IPA
         working-directory: ios-client
@@ -113,7 +89,6 @@ jobs:
           set -euo pipefail
           APP=$(find build/Build/Products -name 'MobileCursor.app' | head -n1)
           test -n "$APP"
-          echo "Found app: $APP"
           STAGE=$(mktemp -d)
           mkdir -p "$STAGE/Payload"
           cp -R "$APP" "$STAGE/Payload/"
@@ -121,24 +96,10 @@ jobs:
           mkdir -p ../dist
           cp "$STAGE/MobileCursor.ipa" ../dist/MobileCursor.ipa
           ls -lh ../dist/MobileCursor.ipa
-          unzip -l ../dist/MobileCursor.ipa | head
 
-      - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: MobileCursor-unsigned-ipa
           path: dist/MobileCursor.ipa
           if-no-files-found: error
           retention-days: 30
-
-      - name: Create GitHub Release (on main)
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
-        continue-on-error: true
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ios-build-${{ github.run_number }}
-          name: Mobile Cursor IPA #${{ github.run_number }}
-          files: dist/MobileCursor.ipa
-          generate_release_notes: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
