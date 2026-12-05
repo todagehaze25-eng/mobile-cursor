@@ -35,11 +35,22 @@ jobs:
       - name: Download iOS platform
         run: |
           set -euo pipefail
-          # Required on recent GitHub macos runners (SDK not preinstalled)
-          xcodebuild -downloadPlatform iOS || true
-          # Fallback via simctl runtime if needed
-          xcrun simctl list runtimes || true
+          xcodebuild -showsdks || true
+          if xcodebuild -showsdks 2>/dev/null | grep -q 'iphoneos'; then
+            echo "iOS SDK already present"
+          else
+            echo "Downloading iOS platform (required)…"
+            # Prefer non-interactive download; retry once
+            xcodebuild -downloadPlatform iOS || xcodebuild -downloadPlatform iOS
+            # Give CoreSimulator a moment to register
+            sleep 5
+          fi
+          echo "---- SDKs ----"
           xcodebuild -showsdks
+          xcodebuild -showsdks 2>/dev/null | grep -q 'iphoneos' || {
+            echo "ERROR: iphoneos SDK still missing after download"
+            exit 1
+          }
 
       - name: Install XcodeGen
         run: brew install xcodegen
