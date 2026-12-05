@@ -4,7 +4,7 @@ import NIO
 import NIOSSH
 import Crypto
 
-/// Streams bootstrap.sh over SSH and parses PROGRESS / TOKEN / URL lines.
+/// Zero-touch VPS provisioner. Uploads via shell+base64 (no SFTP) for max compatibility.
 final class SSHProvisioner {
     struct Result {
         let token: String
@@ -29,20 +29,35 @@ final class SSHProvisioner {
         )
         defer { Task { try? await client.close() } }
 
-        await onLog("Preparing remote directories…")
-        _ = try await client.executeCommand("mkdir -p /tmp/mobile-cursor-bundle", mergeStreams: true)
+        await onLog("SSH OK — preparing remote dirs…")
+        _ = try await client.executeCommand(
+            "mkdir -p /tmp/mobile-cursor-bundle /tmp/mc-parts && rm -f /tmp/mc-bundle.tar.gz /tmp/mobile-cursor-bootstrap.sh /tmp/mc-bundle.b64 /tmp/mc-bootstrap.b64",
+            mergeStreams: true
+        )
 
         let bootstrap = try Self.loadResourceText(name: "bootstrap", ext: "sh")
         let bundleData = try Self.loadResourceData(name: "agent-bundle", ext: "tar.gz")
 
-        await onLog("Uploading via SFTP…")
-        let sftp = try await client.openSFTP()
-        try await Self.sftpWrite(sftp: sftp, path: "/tmp/mobile-cursor-bootstrap.sh", data: Data(bootstrap.utf8))
-        try await Self.sftpWrite(sftp: sftp, path: "/tmp/mc-bundle.tar.gz", data: bundleData)
-        try await sftp.close()
+        await onLog("Uploading bootstrap.sh via shell…")
+        try await Self.uploadBase64(
+            client: client,
+            data: Data(bootstrap.utf8),
+            remoteB64: "/tmp/mc-bootstrap.b64",
+            remoteOut: "/tmp/mobile-cursor-bootstrap.sh",
+            onLog: onLog
+        )
+        _ = try await client.executeCommand("chmod +x /tmp/mobile-cursor-bootstrap.sh", mergeStreams: true)
 
+        await onLog("Uploading agent package (\(bundleData.count / 1024) KB)…")
+        try await Self.uploadBase64(
+            client: client,
+            data: bundleData,
+            remoteB64: "/tmp/mc-bundle.b64",
+            remoteOut: "/tmp/mc-bundle.tar.gz",
+            onLog: onLog
+        )
         _ = try await client.executeCommand(
-            "chmod +x /tmp/mobile-cursor-bootstrap.sh && rm -rf /tmp/mobile-cursor-bundle/* && mkdir -p /tmp/mobile-cursor-bundle && tar -xzf /tmp/mc-bundle.tar.gz -C /tmp/mobile-cursor-bundle",
+            "rm -rf /tmp/mobile-cursor-bundle/* && mkdir -p /tmp/mobile-cursor-bundle && tar -xzf /tmp/mc-bundle.tar.gz -C /tmp/mobile-cursor-bundle",
             mergeStreams: true
         )
 
@@ -73,6 +88,42 @@ final class SSHProvisioner {
         return Result(token: token, wssURL: wss, httpsURL: https, host: credentials.host, port: 8443)
     }
 
+    /// Chunked base64 upload over `printf` — works without SFTP subsystem.
+    private static func uploadBase64(
+        client: SSHClient,
+        data: Data,
+        remoteB64: String,
+        remoteOut: String,
+        onLog: @escaping @MainActor (String) -> Void
+    ) async throws {
+        let b64 = data.base64EncodedString()
+        _ = try await client.executeCommand("rm -f \(remoteB64) \(remoteOut) /tmp/mc-parts/*; mkdir -p /tmp/mc-parts", mergeStreams: true)
+
+        let chunk = 24_000
+        var i = 0
+        var part = 0
+        while i < b64.count {
+            let end = min(i + chunk, b64.count)
+            let startIdx = b64.index(b64.startIndex, offsetBy: i)
+            let endIdx = b64.index(b64.startIndex, offsetBy: end)
+            let slice = String(b64[startIdx..<endIdx])
+            // Escape single quotes for shell
+            let escaped = slice.replacingOccurrences(of: "'", with: "'\\''")
+            let remotePart = String(format: "/tmp/mc-parts/%05d", part)
+            _ = try await client.executeCommand("printf '%s' '\(escaped)' > \(remotePart)", mergeStreams: true)
+            i = end
+            part += 1
+            if part % 8 == 0 {
+                await onLog("Uploaded chunk \(part)…")
+            }
+        }
+        let decode = try await client.executeCommand(
+            "cat /tmp/mc-parts/* > \(remoteB64) && base64 -d \(remoteB64) > \(remoteOut) && rm -rf /tmp/mc-parts \(remoteB64) && ls -la \(remoteOut)",
+            mergeStreams: true
+        )
+        await onLog(String(buffer: decode).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     private static func makeAuth(_ credentials: SSHCredentials) throws -> SSHAuthenticationMethod {
         if let keyPEM = credentials.privateKey?.trimmingCharacters(in: .whitespacesAndNewlines), !keyPEM.isEmpty {
             return try makeKeyAuth(username: credentials.username, pem: keyPEM)
@@ -83,7 +134,6 @@ final class SSHProvisioner {
         throw ProvisionError.missingCredentials
     }
 
-    /// Try modern defaults first, then legacy `SSHAlgorithms.all` (common on cheap VPS).
     private static func connectWithFallback(
         host: String,
         port: Int,
@@ -121,30 +171,12 @@ final class SSHProvisioner {
         do {
             let key = try Curve25519.Signing.PrivateKey(sshEd25519: pem)
             return .ed25519(username: username, privateKey: key)
-        } catch {
-            // fall through to RSA
-        }
+        } catch {}
         do {
             let rsa = try Insecure.RSA.PrivateKey(sshRsa: pem)
             return .rsa(username: username, privateKey: rsa)
         } catch {
             throw ProvisionError.keyParseFailed
-        }
-    }
-
-    private static func sftpWrite(sftp: SFTPClient, path: String, data: Data) async throws {
-        try await sftp.withFile(filePath: path, flags: [.write, .forceCreate]) { file in
-            var offset: UInt64 = 0
-            let chunk = 32_768
-            while offset < UInt64(data.count) {
-                let start = Int(offset)
-                let end = min(start + chunk, data.count)
-                let slice = [UInt8](data[start..<end])
-                var buffer = ByteBufferAllocator().buffer(capacity: slice.count)
-                buffer.writeBytes(slice)
-                try await file.write(buffer, at: offset)
-                offset = UInt64(end)
-            }
         }
     }
 

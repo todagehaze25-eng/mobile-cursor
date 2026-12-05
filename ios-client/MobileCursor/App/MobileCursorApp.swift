@@ -24,9 +24,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: "com.mobilecursor.app.refresh", using: nil) { task in
             Self.handleAppRefresh(task: task as! BGAppRefreshTask)
         }
+        // Bulletproof keyboard dismiss on any empty-area tap (UIKit window gesture).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            Keyboard.installTapToDismiss()
+        }
         // Agent work lives on the VPS — closing the app must not stop runs.
-        // We only refresh Live Activities / reconnect WebSocket.
         return true
+    }
+
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        Keyboard.installTapToDismiss()
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {

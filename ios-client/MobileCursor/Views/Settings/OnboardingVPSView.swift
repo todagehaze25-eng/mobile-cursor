@@ -17,129 +17,233 @@ struct OnboardingVPSView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                VStack(spacing: 8) {
-                    Image(systemName: "wand.and.stars")
-                        .font(.system(size: 44))
-                        .foregroundStyle(.cyan)
-                    Text("Mobile Cursor")
-                        .font(.largeTitle.bold())
-                    Text("Подключите чистый Ubuntu VPS — агент развернётся сам.")
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 40)
+        ZStack {
+            CursorBackground()
 
-                GlassCard {
-                    VStack(spacing: 12) {
-                        field("IP / Host", text: $host, field: .host)
-                        field("SSH Port", text: $port, field: .port)
-                            .keyboardType(.numberPad)
-                        field("Username", text: $username, field: .username)
-                        Toggle("SSH Private Key", isOn: $useKey)
-                            .tint(.cyan)
-                            .onChange(of: useKey) { _, _ in
-                                focusedField = nil
-                                Keyboard.hide()
-                            }
-                        if useKey {
-                            TextEditor(text: $privateKey)
-                                .focused($focusedField, equals: .privateKey)
-                                .frame(minHeight: 120)
-                                .font(.system(.footnote, design: .monospaced))
-                                .padding(8)
-                                .background(Color.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
-                                .overlay(alignment: .topLeading) {
-                                    if privateKey.isEmpty {
-                                        Text("-----BEGIN OPENSSH PRIVATE KEY-----")
-                                            .font(.system(.footnote, design: .monospaced))
-                                            .foregroundStyle(.secondary.opacity(0.5))
-                                            .padding(16)
-                                            .allowsHitTesting(false)
-                                    }
-                                }
-                        } else {
-                            SecureField("Password", text: $password)
-                                .focused($focusedField, equals: .password)
-                                .textContentType(.password)
-                                .padding(12)
-                                .background(Color.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    header
+                    formCard
+                    connectButton
+
+                    if let errorText {
+                        errorBanner(errorText)
                     }
-                }
 
-                Button {
-                    Keyboard.hide()
-                    focusedField = nil
-                    Task { await connect() }
-                } label: {
-                    HStack {
-                        if busy { ProgressView().tint(.white) }
-                        Text(busy ? "Настройка…" : "Подключить и настроить сервер")
+                    if !appState.bootstrapLog.isEmpty {
+                        logCard
                     }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(GlassButtonStyle())
-                .disabled(busy || host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                if let errorText {
-                    Text(errorText)
-                        .foregroundStyle(.orange)
-                        .font(.footnote)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
+                    KeyboardDismissSpacer(minHeight: 320)
                 }
-
-                if !appState.bootstrapLog.isEmpty {
-                    GlassCard {
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 4) {
-                                ForEach(Array(appState.bootstrapLog.suffix(80).enumerated()), id: \.offset) { _, line in
-                                    Text(line)
-                                        .font(.system(.caption2, design: .monospaced))
-                                        .foregroundStyle(line.hasPrefix("ERROR") ? .orange : .secondary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                        }
-                        .frame(maxHeight: 260)
-                    }
-                }
-
-                Spacer(minLength: 120)
+                .padding(.horizontal, 20)
+                .padding(.top, 28)
+                .padding(.bottom, 40)
             }
-            .padding()
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                focusedField = nil
-                Keyboard.hide()
-            }
+            .scrollDismissesKeyboard(.interactively)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .dismissKeyboardOnTap()
+        .onAppear { Keyboard.installTapToDismiss() }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("Готово") {
+                Button("Done") {
                     focusedField = nil
                     Keyboard.hide()
+                }
+                .foregroundStyle(CursorTheme.text)
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(CursorTheme.accent)
+                Text("MOBILE CURSOR")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .tracking(1.2)
+                    .foregroundStyle(CursorTheme.textSecondary)
+            }
+            Text("Connect your VPS")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(CursorTheme.text)
+            Text("Чистый Ubuntu 22.04/24.04 — агент поставится сам по SSH.")
+                .font(.system(size: 14))
+                .foregroundStyle(CursorTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onTapGesture { dismissFocus() }
+    }
+
+    private var formCard: some View {
+        CursorCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 12) {
+                labeled("IP / Host") {
+                    TextField("203.0.113.10", text: $host)
+                        .focused($focusedField, equals: .host)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.ASCIICapable)
+                        .modifier(CursorFieldStyle())
+                }
+                HStack(spacing: 10) {
+                    labeled("Port") {
+                        TextField("22", text: $port)
+                            .focused($focusedField, equals: .port)
+                            .keyboardType(.numberPad)
+                            .modifier(CursorFieldStyle())
+                    }
+                    .frame(maxWidth: 100)
+                    labeled("User") {
+                        TextField("root", text: $username)
+                            .focused($focusedField, equals: .username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .modifier(CursorFieldStyle())
+                    }
+                }
+
+                Divider().overlay(CursorTheme.border)
+
+                HStack {
+                    Text("Auth")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(CursorTheme.textSecondary)
+                    Spacer()
+                    authPicker
+                }
+
+                if useKey {
+                    labeled("Private key (PEM)") {
+                        TextEditor(text: $privateKey)
+                            .focused($focusedField, equals: .privateKey)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(CursorTheme.text)
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 110)
+                            .padding(10)
+                            .background(CursorTheme.bgInput)
+                            .clipShape(RoundedRectangle(cornerRadius: CursorTheme.radiusSm, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: CursorTheme.radiusSm, style: .continuous)
+                                    .strokeBorder(CursorTheme.border, lineWidth: 1)
+                            )
+                    }
+                } else {
+                    labeled("Password") {
+                        SecureField("••••••••", text: $password)
+                            .focused($focusedField, equals: .password)
+                            .textContentType(.password)
+                            .modifier(CursorFieldStyle())
+                    }
                 }
             }
         }
     }
 
-    private func field(_ title: String, text: Binding<String>, field: Field) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            TextField(title, text: text)
-                .focused($focusedField, equals: field)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(12)
-                .background(Color.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
+    private var authPicker: some View {
+        HStack(spacing: 0) {
+            authChip("Password", selected: !useKey) {
+                useKey = false
+                dismissFocus()
+            }
+            authChip("SSH Key", selected: useKey) {
+                useKey = true
+                dismissFocus()
+            }
         }
+        .background(CursorTheme.bgInput)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(CursorTheme.border, lineWidth: 1)
+        )
+    }
+
+    private func authChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(selected ? Color.black : CursorTheme.textSecondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(selected ? CursorTheme.text : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var connectButton: some View {
+        Button {
+            dismissFocus()
+            Task { await connect() }
+        } label: {
+            HStack(spacing: 8) {
+                if busy {
+                    ProgressView().tint(.black)
+                }
+                Text(busy ? "Provisioning…" : "Connect & setup server")
+            }
+        }
+        .buttonStyle(CursorPrimaryButtonStyle(enabled: !busy && !host.trimmingCharacters(in: .whitespaces).isEmpty))
+        .disabled(busy || host.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
+
+    private func errorBanner(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(CursorTheme.danger)
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(CursorTheme.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CursorTheme.danger.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: CursorTheme.radiusSm, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: CursorTheme.radiusSm, style: .continuous)
+                .strokeBorder(CursorTheme.danger.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    private var logCard: some View {
+        CursorCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("SETUP LOG")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(CursorTheme.textMuted)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(appState.bootstrapLog.suffix(100).enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(line.hasPrefix("ERROR") ? CursorTheme.danger : CursorTheme.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+    }
+
+    private func labeled<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title.uppercased())
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(CursorTheme.textMuted)
+            content()
+        }
+    }
+
+    private func dismissFocus() {
+        focusedField = nil
+        Keyboard.hide()
     }
 
     private func connect() async {
@@ -150,23 +254,20 @@ struct OnboardingVPSView: View {
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedHost.isEmpty else {
-            errorText = "Укажите IP-адрес или hostname VPS"
+            errorText = "Укажите IP-адрес VPS"
             busy = false
             return
         }
         if useKey {
-            let key = privateKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !key.isEmpty else {
-                errorText = "Вставьте SSH private key или выключите тумблер и введите пароль"
+            guard !privateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                errorText = "Вставьте SSH private key или переключитесь на Password"
                 busy = false
                 return
             }
-        } else {
-            guard !password.isEmpty else {
-                errorText = "Введите пароль root (или включите SSH Private Key)"
-                busy = false
-                return
-            }
+        } else if password.isEmpty {
+            errorText = "Введите пароль root"
+            busy = false
+            return
         }
 
         let creds = SSHCredentials(
@@ -180,8 +281,9 @@ struct OnboardingVPSView: View {
             let result = try await appState.ssh.provision(credentials: creds) { line in
                 appState.bootstrapLog.append(line)
             }
-            let config = ServerConfig(host: result.host, port: result.port, token: result.token, useTLS: true)
-            appState.keychain.saveServerConfig(config)
+            appState.keychain.saveServerConfig(
+                ServerConfig(host: result.host, port: result.port, token: result.token, useTLS: true)
+            )
             appState.keychain.saveSSH(SSHCredentialsDTO(
                 host: creds.host, port: creds.port, username: creds.username,
                 password: creds.password, privateKey: creds.privateKey
