@@ -1,0 +1,14 @@
+.DS_Store
+**/.venv/
+**/__pycache__/
+*.pyc
+backend/data/
+backend/workspaces/
+backend/.env
+ios-client/MobileCursor.xcodeproj/
+ios-client/build/
+ios-client/*.xcworkspace/
+dist/
+*.ipa
+.idea/
+.vscode/

@@ -1,0 +1,17 @@
+[Unit]
+Description=Mobile Cursor Agent Backend
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/mobile-cursor/app
+EnvironmentFile=/opt/mobile-cursor/.env
+Environment=PYTHONPATH=/opt/mobile-cursor/app
+ExecStart=/opt/mobile-cursor/.venv/bin/python -m mobile_cursor.main
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

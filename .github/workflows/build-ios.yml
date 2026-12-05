@@ -1,0 +1,101 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "ios-client/**"
+      - "backend/**"
+      - ".github/workflows/build-ios.yml"
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer || \
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Pack agent bundle into iOS Resources
+        run: |
+          set -euo pipefail
+          DEST="ios-client/MobileCursor/Resources"
+          mkdir -p "$DEST"
+          cp backend/bootstrap.sh "$DEST/bootstrap.sh"
+          STAGE=$(mktemp -d)
+          mkdir -p "$STAGE/mobile_cursor"
+          cp -R backend/mobile_cursor/. "$STAGE/mobile_cursor/"
+          cp backend/requirements.txt backend/pyproject.toml "$STAGE/"
+          tar -czf "$DEST/agent-bundle.tar.gz" -C "$STAGE" .
+          ls -lh "$DEST"
+
+      - name: Generate Xcode project
+        working-directory: ios-client
+        run: xcodegen generate
+
+      - name: Resolve packages
+        working-directory: ios-client
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project MobileCursor.xcodeproj \
+            -scheme MobileCursor
+
+      - name: Build (unsigned)
+        working-directory: ios-client
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project MobileCursor.xcodeproj \
+            -scheme MobileCursor \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package IPA
+        working-directory: ios-client
+        run: |
+          set -euo pipefail
+          APP=$(find build/Build/Products/Release-iphoneos -name 'MobileCursor.app' | head -n1)
+          test -n "$APP"
+          echo "Found app: $APP"
+          STAGE=$(mktemp -d)
+          mkdir -p "$STAGE/Payload"
+          cp -R "$APP" "$STAGE/Payload/"
+          (cd "$STAGE" && zip -r MobileCursor.ipa Payload)
+          mkdir -p ../dist
+          cp "$STAGE/MobileCursor.ipa" ../dist/MobileCursor.ipa
+          ls -lh ../dist/MobileCursor.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MobileCursor-unsigned-ipa
+          path: dist/MobileCursor.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create GitHub Release (on main)
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-build-${{ github.run_number }}
+          name: Mobile Cursor IPA #${{ github.run_number }}
+          files: dist/MobileCursor.ipa
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

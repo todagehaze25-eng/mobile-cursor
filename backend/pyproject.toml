@@ -1,0 +1,9 @@
+[project]
+name = "mobile-cursor"
+version = "1.0.0"
+description = "Mobile Cursor VPS Agent Backend"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["mobile_cursor*"]
