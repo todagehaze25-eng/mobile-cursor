@@ -12,3 +12,7 @@ dist/
 *.ipa
 .idea/
 .vscode/
+backend/data/
+backend/workspaces/
+**/__pycache__/
+*.pyc
