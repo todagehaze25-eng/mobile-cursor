@@ -113,11 +113,12 @@ jobs:
 
       - name: Create GitHub Release (on main)
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ios-build-${{ github.run_number }}
           name: Mobile Cursor IPA #${{ github.run_number }}
           files: dist/MobileCursor.ipa
-          generate_release_notes: true
+          generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
