@@ -11,6 +11,7 @@ struct MobileCursorApp: App {
             RootView()
                 .environmentObject(appState)
                 .preferredColorScheme(appState.colorSchemeOverride)
+                .dismissKeyboardOnTap()
         }
     }
 }

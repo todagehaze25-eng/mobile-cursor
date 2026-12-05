@@ -16,6 +16,7 @@ struct RootView: View {
             }
         }
         .animation(LiquidGlass.spring, value: appState.isBootstrapped)
+        .dismissKeyboardOnTap()
     }
 }
 

@@ -20,30 +20,12 @@ final class SSHProvisioner {
     ) async throws -> Result {
         await onLog("Connecting to \(credentials.host):\(credentials.port)…")
 
-        let authMethod: SSHAuthenticationMethod
-        if let keyPEM = credentials.privateKey?.trimmingCharacters(in: .whitespacesAndNewlines), !keyPEM.isEmpty {
-            authMethod = try Self.makeKeyAuth(username: credentials.username, pem: keyPEM)
-        } else if let password = credentials.password {
-            authMethod = .passwordBased(username: credentials.username, password: password)
-        } else {
-            throw ProvisionError.missingCredentials
-        }
-
-        // Enable legacy algos for cheap VPS images that still advertise them.
-        var algorithms = SSHAlgorithms()
-        algorithms.transportProtectionSchemes = .add([AES128CTR.self])
-        algorithms.keyExchangeAlgorithms = .add([
-            DiffieHellmanGroup14Sha1.self,
-            DiffieHellmanGroup14Sha256.self
-        ])
-
-        let client = try await SSHClient.connect(
+        let authMethod = try Self.makeAuth(credentials)
+        let client = try await Self.connectWithFallback(
             host: credentials.host,
             port: credentials.port,
-            authenticationMethod: authMethod,
-            hostKeyValidator: .acceptAnything(),
-            reconnect: .never,
-            algorithms: algorithms
+            auth: authMethod,
+            onLog: onLog
         )
         defer { Task { try? await client.close() } }
 
@@ -89,6 +71,50 @@ final class SSHProvisioner {
         }
         guard let token, let wss else { throw ProvisionError.incompleteOutput }
         return Result(token: token, wssURL: wss, httpsURL: https, host: credentials.host, port: 8443)
+    }
+
+    private static func makeAuth(_ credentials: SSHCredentials) throws -> SSHAuthenticationMethod {
+        if let keyPEM = credentials.privateKey?.trimmingCharacters(in: .whitespacesAndNewlines), !keyPEM.isEmpty {
+            return try makeKeyAuth(username: credentials.username, pem: keyPEM)
+        }
+        if let password = credentials.password, !password.isEmpty {
+            return .passwordBased(username: credentials.username, password: password)
+        }
+        throw ProvisionError.missingCredentials
+    }
+
+    /// Try modern defaults first, then legacy `SSHAlgorithms.all` (common on cheap VPS).
+    private static func connectWithFallback(
+        host: String,
+        port: Int,
+        auth: SSHAuthenticationMethod,
+        onLog: @escaping @MainActor (String) -> Void
+    ) async throws -> SSHClient {
+        let attempts: [(String, SSHAlgorithms)] = [
+            ("default", SSHAlgorithms()),
+            ("legacy-all", .all),
+        ]
+        var lastError: Error?
+        for (label, algorithms) in attempts {
+            await onLog("SSH handshake (\(label))…")
+            do {
+                return try await SSHClient.connect(
+                    host: host,
+                    port: port,
+                    authenticationMethod: auth,
+                    hostKeyValidator: .acceptAnything(),
+                    reconnect: .never,
+                    algorithms: algorithms,
+                    protocolOptions: [.maximumPacketSize(1 << 20)],
+                    group: MultiThreadedEventLoopGroup.singleton,
+                    connectTimeout: .seconds(45)
+                )
+            } catch {
+                lastError = error
+                await onLog("Handshake \(label) failed: \(error.localizedDescription)")
+            }
+        }
+        throw lastError ?? ProvisionError.incompleteOutput
     }
 
     private static func makeKeyAuth(username: String, pem: String) throws -> SSHAuthenticationMethod {
@@ -141,11 +167,11 @@ enum ProvisionError: LocalizedError {
     case missingCredentials, incompleteOutput, remote(String), missingBundle, keyParseFailed
     var errorDescription: String? {
         switch self {
-        case .missingCredentials: return "Provide password or private key"
-        case .incompleteOutput: return "Bootstrap finished without TOKEN/URL"
+        case .missingCredentials: return "Укажите пароль или SSH private key"
+        case .incompleteOutput: return "Bootstrap завершился без TOKEN/URL"
         case .remote(let m): return m
-        case .missingBundle: return "Agent bundle / bootstrap.sh missing from app resources"
-        case .keyParseFailed: return "Could not parse SSH key (use Ed25519/RSA OpenSSH PEM or password)"
+        case .missingBundle: return "В приложении нет agent-bundle / bootstrap.sh"
+        case .keyParseFailed: return "Не удалось разобрать SSH-ключ (нужен OpenSSH Ed25519/RSA PEM)"
         }
     }
 }
