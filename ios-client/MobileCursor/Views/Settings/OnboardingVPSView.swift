@@ -86,7 +86,7 @@ struct OnboardingVPSView: View {
                         .focused($focusedField, equals: .host)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .keyboardType(.ASCIICapable)
+                        .keyboardType(.asciiCapable)
                         .modifier(CursorFieldStyle())
                 }
                 HStack(spacing: 10) {
