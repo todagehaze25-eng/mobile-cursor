@@ -35,22 +35,18 @@ jobs:
       - name: Download iOS platform
         run: |
           set -euo pipefail
-          xcodebuild -showsdks || true
-          if xcodebuild -showsdks 2>/dev/null | grep -q 'iphoneos'; then
-            echo "iOS SDK already present"
-          else
-            echo "Downloading iOS platform (required)…"
-            # Prefer non-interactive download; retry once
-            xcodebuild -downloadPlatform iOS || xcodebuild -downloadPlatform iOS
-            # Give CoreSimulator a moment to register
-            sleep 5
-          fi
-          echo "---- SDKs ----"
+          echo "Always download/repair iOS device platform (showsdks can lie)"
+          xcodebuild -runFirstLaunch || true
+          # This is the reliable fix for: "iOS 18.2 is not installed"
+          xcodebuild -downloadPlatform iOS
+          sleep 3
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || true)"
+          echo "SDK_PATH=$SDK_PATH"
+          test -n "$SDK_PATH"
+          test -d "$SDK_PATH"
           xcodebuild -showsdks
-          xcodebuild -showsdks 2>/dev/null | grep -q 'iphoneos' || {
-            echo "ERROR: iphoneos SDK still missing after download"
-            exit 1
-          }
+          ls -la "$(xcode-select -p)/Platforms/iPhoneOS.platform/DeviceSupport" 2>/dev/null | head || true
+          ls -la "$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer/SDKs" 2>/dev/null | head || true
 
       - name: Install XcodeGen
         run: brew install xcodegen
