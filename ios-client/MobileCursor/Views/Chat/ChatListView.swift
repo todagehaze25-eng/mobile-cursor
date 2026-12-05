@@ -33,8 +33,10 @@ struct ChatListView: View {
                         }
                     } label: {
                         Image(systemName: "plus")
+                            .foregroundStyle(CursorTheme.text)
                             .padding(8)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .background(CursorTheme.bgElevated, in: Circle())
+                            .overlay(Circle().strokeBorder(CursorTheme.border, lineWidth: 1))
                     }
                 }
             }
@@ -42,6 +44,8 @@ struct ChatListView: View {
                 ChatView(chat: chat)
             }
             .refreshable { await appState.refreshChats() }
+            .background(CursorTheme.bg.ignoresSafeArea())
+            .onTapGesture { Keyboard.hide() }
         }
     }
 }
